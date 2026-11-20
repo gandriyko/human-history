@@ -58,6 +58,9 @@ To add an agent, follow the checklist at the end of `docs/internals.md`.
   malformed requests and unknown tools/methods are JSON-RPC errors.
 - The server's working directory is not the user's project: project filters come only from the
   `project_dir` argument.
+- Tools: `search_sessions`, `read_session`, `set_favorite`, `query`. `query` must stay read-only: a
+  `SQLITE_OPEN_READ_ONLY` connection, `stmt.readonly()`, only one `SELECT` / `WITH` statement. Its
+  description is the agent's only manual of the schema: update it when `db.rs` changes.
 - Cover new behaviour in `mcp_server_speaks_json_rpc_over_stdio` (`tests/cli.rs`).
 
 ## Style

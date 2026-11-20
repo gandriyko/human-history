@@ -46,7 +46,8 @@ With [Herdr](https://herdr.dev): `herdr plugin install gandriyko/human-history/h
 
 ## For agents
 
-**MCP server.** Exposes three tools: `search_sessions`, `read_session` and `set_favorite`.
+**MCP server.** Exposes four tools: `search_sessions`, `read_session`, `set_favorite` and `query`
+(read-only SQL with FTS5 over the index).
 
 ```sh
 claude mcp add human-history -- human-history mcp

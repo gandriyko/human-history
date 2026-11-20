@@ -12,6 +12,11 @@ reasoning and system messages are never indexed, so they cannot be found here.
 Never run `human-history` without a subcommand, `human-history tui`, `human-history resume-last` or `human-history mcp`: the first two open an
 interactive TUI, the third replaces the process with an agent session, and the last one blocks waiting on stdin.
 
+If the `human-history` MCP server is connected, use its tools instead of the CLI:
+`search_sessions`, `read_session`, `set_favorite`, and `query` for read-only SQL over the index
+(FTS5 `OR` / `NEAR` / `prefix*`, `snippet()`, `bm25()`, counts per repository). The tool
+descriptions document the arguments and the tables.
+
 ## 1. Refresh the index
 
 `human-history search` reads the index as it is. Update it first (incremental, usually well under a second):

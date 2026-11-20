@@ -3,7 +3,11 @@
 
 use std::io::{BufRead, Write};
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -16,7 +20,12 @@ use crate::{db, indexer};
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS: &str = "Search and read the user's past conversations with coding agents (Claude Code, Codex, OpenCode, \
 Copilot, pi, Hermes). Only the user's prompts and the agents' visible answers are indexed: tool calls, tool output and \
-reasoning are not. Use search_sessions to find sessions, then read_session to read one.";
+reasoning are not. Use search_sessions to find sessions, then read_session to read one. Use query for what \
+search_sessions cannot express: FTS5 operators (OR, NEAR, prefix*), counts and joins in read-only SQL.";
+/// A text cell of a `query` result longer than this many characters is cut.
+const CELL_CHARS: usize = 2000;
+/// A `query` statement still running after this is interrupted.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn args<T: DeserializeOwned>(params: &Value) -> Result<T, String> {
     let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -31,10 +40,19 @@ fn in_range(name: &str, value: usize, range: std::ops::RangeInclusive<usize>) ->
     }
 }
 
-fn open() -> Result<(rusqlite::Connection, crate::config::Config), String> {
+fn open() -> Result<(Connection, crate::config::Config), String> {
     let config = load_config(&config_path())?;
     let path = config.index.database_path();
     let conn = db::connect(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((conn, config))
+}
+
+/// Opens the index and brings it up to date; a failed refresh leaves the existing index usable.
+fn open_indexed() -> Result<(Connection, crate::config::Config), String> {
+    let (conn, config) = open()?;
+    if let Err(e) = indexer::index_all(&conn, &config) {
+        eprintln!("human-history mcp: indexing failed, using the existing index: {e}");
+    }
     Ok((conn, config))
 }
 
@@ -105,6 +123,53 @@ Change favorites only when the user asks for it.",
                 "additionalProperties": false
             },
             "annotations": annotations(false)
+        },
+        {
+            "name": "query",
+            "title": "Query the session index with SQL",
+            "description": "Run one read-only SQLite SELECT (or WITH ... SELECT) over the index of the user's past \
+coding-agent conversations. Use it when search_sessions is not enough: FTS5 operators, counts, grouping, joins. \
+The index is refreshed first. Other statements, several statements, ATTACH and PRAGMA are refused; a query stops \
+after 10 seconds.\n\
+\n\
+Tables:\n\
+- sessions(key PRIMARY KEY, agent, session_id, path, cwd, worktree, repo, branch, agent_title, title, created_at, \
+updated_at, user_count, assistant_count). key is '<agent>:<session_id>'. agent is claude, codex, opencode, copilot, \
+pi or hermes. repo is the repository's common git dir (e.g. '/src/app/.git', shared by its worktrees), worktree its \
+top directory. Times are ISO-8601 UTC text, e.g. '2026-11-03T15:09:43.878+00:00': compare them as strings.\n\
+- messages(id INTEGER PRIMARY KEY, session_key -> sessions.key, role 'user'|'assistant', ts, text). Only prompts \
+and visible answers; no tool calls, tool output or reasoning.\n\
+- messages_fts(text): FTS5 index of messages.text. messages_fts.rowid = messages.id. Tokenizer unicode61 with \
+remove_diacritics: case and diacritics are ignored, there is NO stemming.\n\
+- favorites(session_key -> sessions.key): sessions the user starred.\n\
+\n\
+FTS5 MATCH syntax: words are ANDed; OR, NOT, NEAR(a b, 10), \"exact phrase\", prefix* (use prefixes for Ukrainian \
+and other inflected word forms: 'міграці*' matches міграція, міграції, міграцію). Rank with bm25(messages_fts) \
+(lower is better); show context with snippet(messages_fts, 0, '[', ']', '…', 12).\n\
+\n\
+Examples:\n\
+SELECT s.session_id, s.title, snippet(messages_fts, 0, '[', ']', '…', 12) AS hit FROM messages_fts \
+JOIN messages m ON m.id = messages_fts.rowid JOIN sessions s ON s.key = m.session_key \
+WHERE messages_fts MATCH 'docker OR podman' ORDER BY bm25(messages_fts) LIMIT 20\n\
+SELECT m.session_key, m.ts FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid \
+WHERE messages_fts MATCH 'NEAR(celery retry, 8)' AND m.role = 'user'\n\
+SELECT DISTINCT m.session_key FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid \
+WHERE messages_fts MATCH 'міграці* AND alembic'\n\
+SELECT repo, count(*) AS sessions FROM sessions WHERE updated_at >= '2026-11-01' GROUP BY repo ORDER BY sessions DESC\n\
+\n\
+Result: {columns, rows (arrays in column order), truncated (true when more rows than limit existed)}. Text cells \
+longer than 2000 characters are cut and end with '… [cut, N chars in all]'; select snippet() or substr() instead \
+of whole texts. A session_id from a row works with read_session.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sql": {"type": "string", "description": "One SELECT or WITH statement."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100, "description": "Maximum rows returned."}
+                },
+                "required": ["sql"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(true)
         }
     ])
 }
@@ -147,10 +212,7 @@ fn search_sessions(params: &Value) -> Result<Value, String> {
         until: a.until,
         favorites_only: a.favorites_only,
     };
-    let (conn, config) = open()?;
-    if let Err(e) = indexer::index_all(&conn, &config) {
-        eprintln!("human-history mcp: indexing failed, searching the existing index: {e}");
-    }
+    let (conn, _) = open_indexed()?;
     let rows = search::search(&conn, &a.query, a.scope, &filters, Sort::LastActivityDesc, limit).map_err(|e| e.to_string())?;
     Ok(json!({ "sessions": rows }))
 }
@@ -211,12 +273,91 @@ fn set_favorite(params: &Value) -> Result<Value, String> {
     Ok(json!({"session_id": row.session_id, "title": row.title, "favorite": a.favorite}))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueryArgs {
+    sql: String,
+    limit: Option<usize>,
+}
+
+/// The first keyword of `sql`, lowercased, after whitespace and comments.
+fn first_keyword(mut sql: &str) -> String {
+    loop {
+        sql = sql.trim_start();
+        if let Some(rest) = sql.strip_prefix("--") {
+            sql = rest.split_once('\n').map_or("", |(_, r)| r);
+        } else if let Some(rest) = sql.strip_prefix("/*") {
+            sql = rest.split_once("*/").map_or("", |(_, r)| r);
+        } else {
+            return sql.chars().take_while(char::is_ascii_alphabetic).collect::<String>().to_ascii_lowercase();
+        }
+    }
+}
+
+fn cell(value: ValueRef) -> Value {
+    match value {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(i) => i.into(),
+        ValueRef::Real(f) => f.into(),
+        ValueRef::Text(t) => {
+            let text = String::from_utf8_lossy(t);
+            match text.char_indices().nth(CELL_CHARS) {
+                Some((end, _)) => format!("{}… [cut, {} chars in all]", &text[..end], text.chars().count()).into(),
+                None => text.into(),
+            }
+        }
+        ValueRef::Blob(b) => format!("[blob, {} bytes]", b.len()).into(),
+    }
+}
+
+fn query(params: &Value) -> Result<Value, String> {
+    let a: QueryArgs = args(params)?;
+    let limit = in_range("limit", a.limit.unwrap_or(100), 1..=500)?;
+    let refused = || Err("only one read-only SELECT or WITH statement is allowed".to_string());
+    if !matches!(first_keyword(&a.sql).as_str(), "select" | "with") {
+        return refused();
+    }
+    // The writer stays open while we read: it keeps the WAL files a read-only connection needs.
+    let (_writer, config) = open_indexed()?;
+    let path = config.index.database_path();
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    conn.busy_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(&a.sql).map_err(|e| e.to_string())?;
+    if !stmt.readonly() {
+        return refused();
+    }
+    let columns: Vec<String> = stmt.column_names().map(String::from).collect();
+
+    let (_done, timer) = mpsc::channel::<()>();
+    let interrupt = conn.get_interrupt_handle();
+    std::thread::spawn(move || {
+        if timer.recv_timeout(QUERY_TIMEOUT) == Err(mpsc::RecvTimeoutError::Timeout) {
+            interrupt.interrupt();
+        }
+    });
+    let failed = |e: rusqlite::Error| match e.sqlite_error_code() {
+        Some(rusqlite::ErrorCode::OperationInterrupted) => format!("query stopped after {} s", QUERY_TIMEOUT.as_secs()),
+        _ => e.to_string(),
+    };
+    let mut rows = stmt.query([]).map_err(failed)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().map_err(failed)? {
+        if out.len() == limit {
+            return Ok(json!({"columns": columns, "rows": out, "truncated": true}));
+        }
+        out.push((0..columns.len()).map(|i| row.get_ref(i).map(cell)).collect::<Result<Vec<_>, _>>().map_err(failed)?);
+    }
+    Ok(json!({"columns": columns, "rows": out, "truncated": false}))
+}
+
 fn call_tool(params: &Value) -> Result<Value, (i64, String)> {
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     let result = match name {
         "search_sessions" => search_sessions(params),
         "read_session" => read_session(params),
         "set_favorite" => set_favorite(params),
+        "query" => query(params),
         _ => return Err((-32602, format!("unknown tool {name:?}"))),
     };
     match result {

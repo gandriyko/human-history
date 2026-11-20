@@ -321,6 +321,16 @@ fn mcp_server_speaks_json_rpc_over_stdio() {
         r#"{"jsonrpc":"2.0","id":13,"method":"nope"}"#.to_string(),
         "this is not json".to_string(),
         call(15, "search_sessions", serde_json::json!({"query": "x", "scope": "everything"})),
+        call(16, "query", serde_json::json!({"sql": "SELECT s.session_id, snippet(messages_fts, 0, '[', ']', '…', 8) \
+            FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid JOIN sessions s ON s.key = m.session_key \
+            WHERE messages_fts MATCH 'approv* OR zzzqqq' ORDER BY bm25(messages_fts)"})),
+        call(17, "query", serde_json::json!({"sql": "SELECT key FROM sessions ORDER BY key", "limit": 2})),
+        call(18, "query", serde_json::json!({"sql": "DELETE FROM favorites"})),
+        call(19, "query", serde_json::json!({"sql": "WITH x AS (SELECT 1) DELETE FROM favorites"})),
+        call(20, "query", serde_json::json!({"sql": "SELECT 1; DELETE FROM favorites"})),
+        call(21, "query", serde_json::json!({"sql": "/* hi */ ATTACH ':memory:' AS x"})),
+        call(22, "query", serde_json::json!({"sql": "-- count\nSELECT count(*) AS n, hex(zeroblob(1500)) AS long FROM favorites;"})),
+        call(23, "query", serde_json::json!({"sql": "SELECT 1", "limit": 501})),
     ];
     let mut child = env.command(&["mcp"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
@@ -335,7 +345,10 @@ fn mcp_server_speaks_json_rpc_over_stdio() {
 
     assert_eq!(by_id(1)["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(by_id(1)["result"]["serverInfo"]["name"], "human-history");
-    assert_eq!(by_id(2)["result"]["tools"].as_array().unwrap().len(), 3);
+    let tools = by_id(2)["result"]["tools"].as_array().unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["search_sessions", "read_session", "set_favorite", "query"]);
+    assert_eq!(tools[3]["annotations"]["readOnlyHint"], true);
     assert_eq!(by_id(3)["result"], serde_json::json!({}));
 
     let sessions = &by_id(4)["result"]["structuredContent"]["sessions"];
@@ -370,4 +383,22 @@ fn mcp_server_speaks_json_rpc_over_stdio() {
     assert_eq!(by_id(13)["error"]["code"], -32601);
     let garbage = lines.iter().find(|l| l["id"].is_null()).unwrap();
     assert_eq!(garbage["error"]["code"], -32700);
+
+    let hits = &by_id(16)["result"]["structuredContent"];
+    assert_eq!(hits["columns"][0], "session_id");
+    let rows = hits["rows"].as_array().unwrap();
+    assert!(!rows.is_empty() && rows.iter().all(|r| r[1].as_str().unwrap().to_lowercase().contains("[approv")), "{hits}");
+    let capped = &by_id(17)["result"]["structuredContent"];
+    assert_eq!((capped["rows"].as_array().unwrap().len(), &capped["truncated"]), (2, &Value::Bool(true)));
+    for id in [18, 19, 20, 21] {
+        let result = &by_id(id)["result"];
+        assert_eq!(result["isError"], true, "{id}: {result}");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("only one read-only") || text.contains("Multiple statements"), "{id}: {text}");
+    }
+    let count = &by_id(22)["result"]["structuredContent"];
+    assert_eq!((&count["rows"][0][0], &count["truncated"]), (&Value::from(1), &Value::Bool(false)), "the DELETEs did nothing");
+    let long = count["rows"][0][1].as_str().unwrap();
+    assert!(long.starts_with(&"0".repeat(2000)) && long.ends_with("… [cut, 3000 chars in all]"), "{long}");
+    assert!(by_id(23)["result"]["content"][0]["text"].as_str().unwrap().contains("invalid arguments"));
 }

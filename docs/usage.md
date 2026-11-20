@@ -121,9 +121,13 @@ human-history config                             # validate and print the effect
 human-history config --init                      # create the config file from the documented example
 ```
 
-`human-history mcp` serves three tools: `search_sessions` (search or list sessions with the same
+`human-history mcp` serves four tools: `search_sessions` (search or list sessions with the same
 filters as `search`, refreshing the index first), `read_session` (a conversation, paged with
-`offset` / `next_offset`) and `set_favorite`. Register it with `claude mcp add human-history -- human-history mcp`.
+`offset` / `next_offset`), `set_favorite` and `query`. `query` runs one read-only `SELECT` / `WITH`
+statement over the index, for FTS5 operators (`OR`, `NEAR`, `prefix*`), `snippet()`, `bm25()`, joins
+and counts. It opens the index read-only, returns `{columns, rows, truncated}` with at most 500 rows,
+cuts text cells at 2000 characters and stops a query after 10 seconds. Its description lists the
+tables. Register the server with `claude mcp add human-history -- human-history mcp`.
 
 ## Resume rules
 
