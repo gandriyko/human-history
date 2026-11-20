@@ -12,7 +12,6 @@ name = "human-history"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = "1.0.104"
 chrono = "0.4.45"
 clap = { version = "4.6.7", features = ["derive"] }
 csscolorparser = "0.9.0"
