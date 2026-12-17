@@ -72,6 +72,12 @@ To add an agent, follow the checklist at the end of `docs/internals.md`.
 - When behaviour changes, update the docs in the same commit: `README.md`, `docs/usage.md`,
   `docs/configuration.md`, `SKILL.md`.
 
+## Disk space
+
+Cargo never removes old builds, so `target/` keeps growing. When it passes ~10 GB
+(`du -sh target`), tell the user and offer `scripts/clean-target.sh`; don't run it unasked, it
+costs a full rebuild.
+
 ## Git
 
 - Commit directly on `main`. Commit only when asked, and never push without being asked.

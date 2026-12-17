@@ -86,7 +86,12 @@ SQLite, opened read-only):
 cargo build --release          # target/release/human-history
 cargo test                     # unit tests, TUI scenarios and end-to-end CLI tests (tests/cli.rs)
 cargo clippy --all-targets
+scripts/clean-target.sh        # free the space target/ takes (--release or --profile dev for one profile)
 ```
+
+Cargo never removes old builds from `target/`: every change to the code, dependencies or features
+adds new ones. Run `scripts/clean-target.sh` from time to time. The next build compiles everything
+again (nothing is downloaded).
 
 The end-to-end tests run the binary with its own config, index and fake `claude` / `herdr`
 executables; TUI tests drive the app with key events into an in-memory terminal. Neither touches

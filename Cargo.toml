@@ -28,6 +28,11 @@ unicode-width = "0.2.3"
 [dev-dependencies]
 tempfile = "3.27.0"
 
+# Full debug info on macOS leaves the .o files of every test binary in target/debug.
+# Line tables keep file:line in backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 strip = true
 lto = true
