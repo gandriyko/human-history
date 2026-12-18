@@ -51,6 +51,7 @@ At start the cursor is in the session list; press `/` or click the search box to
 | `o` | Choose a project (opens the dropdown) |
 | `a` | Agent: all → Claude → Codex → OpenCode → Copilot → Pi → Hermes (remembered) |
 | `s` | Sort: recent / created / title (remembered) |
+| `d` | Show / hide sessions whose agent log was deleted. They stay in the index, marked `✕ deleted`, and cannot be resumed. Hidden by default; `+deleted` in the header while shown |
 | `t` | Theme picker with live preview (remembered) |
 
 **Conversation**

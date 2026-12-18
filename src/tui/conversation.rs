@@ -272,6 +272,7 @@ mod tests {
             assistant_count: 1,
             path: String::new(),
             favorite: false,
+            removed_at: None,
             hit_message_id: None,
             hit_role: None,
             snippet: None,

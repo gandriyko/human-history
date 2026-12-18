@@ -182,7 +182,7 @@ fn index(rebuild: bool) {
     }
     let stats = indexer::index_all(&open(&config), &config).unwrap_or_else(|e| fail(1, e));
     println!(
-        "scanned {} files, parsed {}, +{} messages, {} malformed lines skipped, {} sessions removed → {}",
+        "scanned {} files, parsed {}, +{} messages, {} malformed lines skipped, {} sessions marked removed → {}",
         stats.scanned,
         stats.parsed,
         stats.messages,
@@ -217,6 +217,7 @@ fn search_cmd(
         until,
         exact_cwd: exact_cwd.map(|c| config::absolute(Path::new(&c)).to_string_lossy().into_owned()),
         favorites_only: false,
+        hide_removed: false,
     };
     let rows = search::search(&conn, query, scope, &filters, sort, limit).unwrap_or_else(|e| fail(1, e));
     if json {

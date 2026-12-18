@@ -40,7 +40,8 @@ const SCOPES: [Scope; 4] = [Scope::User, Scope::Assistant, Scope::Both, Scope::T
 const FILTERS: [ProjectFilter; 3] = [ProjectFilter::CurrentWorktree, ProjectFilter::Repository, ProjectFilter::All];
 const SORTS: [Sort; 3] = [Sort::LastActivityDesc, Sort::CreatedDesc, Sort::TitleAsc];
 const AGENTS: [&str; 7] = ["all", "claude", "codex", "opencode", "copilot", "pi", "hermes"];
-const LIST_ONLY_ACTIONS: [&str; 8] = [
+const LIST_ONLY_ACTIONS: [&str; 9] = [
+    "toggle_deleted",
     "cycle_scope",
     "scope_user",
     "scope_assistant",
@@ -275,6 +276,8 @@ pub struct App {
     pub agent: String,
     pub project_filter: ProjectFilter,
     pub sort: Sort,
+    /// Also list sessions whose agent log was deleted (kept in the index, marked).
+    pub show_deleted: bool,
     pub theme: Theme,
     pub keymap: Keymap,
     pub input: Input,
@@ -320,6 +323,7 @@ impl App {
         let mut app = App {
             project_filter: opts.project_filter.or(r.project_filter).unwrap_or(config.search.default_project_filter),
             sort: r.sort.unwrap_or(config.search.sort),
+            show_deleted: false,
             scope: opts.scope.or(r.scope).unwrap_or(config.search.default_scope),
             agent: opts.agent.or_else(|| r.agent.map(|a| name(&a))).unwrap_or_else(|| "all".into()),
             theme: theme::initial(&config),
@@ -384,6 +388,7 @@ impl App {
             project: self.project_filter,
             cwd: Some(self.project_root.clone()),
             agent: (self.agent != "all").then(|| self.agent.clone()),
+            hide_removed: !self.show_deleted,
             ..Default::default()
         };
         search::split_filters(&self.input.text, &base)
@@ -694,6 +699,11 @@ impl App {
                 self.remember("sort", &name(&self.sort));
                 self.reload(false);
             }
+            "toggle_deleted" => {
+                self.show_deleted = !self.show_deleted;
+                self.info(if self.show_deleted { "Showing deleted sessions" } else { "Hiding deleted sessions" });
+                self.reload(false);
+            }
             "choose_theme" => {
                 let current = self.config.remembered.theme.clone().unwrap_or_else(|| self.config.ui.theme.clone());
                 let cursor = THEMES.iter().position(|t| *t == current).map_or(0, |i| i + 1);
@@ -998,6 +1008,10 @@ impl App {
 
     fn resume(&mut self) {
         let Some(row) = self.current().cloned() else { return };
+        if row.removed_at.is_some() {
+            self.notify("The agent's log was deleted: this session cannot be resumed", Severity::Warning, 4.0);
+            return;
+        }
         let current = locate(&self.cwd).worktree.unwrap_or_else(|| self.cwd.clone());
         let policy = self.config.remembered.resume_directory.unwrap_or(self.config.resume.directory);
         match directory_for(policy, &row, &current) {

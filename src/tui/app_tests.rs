@@ -246,6 +246,27 @@ fn favorites_toggle_and_pin_to_the_top() {
 }
 
 #[test]
+fn deleted_sessions_are_marked_and_can_be_hidden() {
+    let mut h = harness(all_projects());
+    std::fs::remove_file(h.env.logs.join("codex/sessions").join(CODEX_FILE)).unwrap();
+    index_all(&h.env.db, &h.env.config).unwrap();
+    h.app.reload(false);
+    let visible = h.app.rows.len();
+    assert!(h.app.rows.iter().all(|r| r.key != CODEX_KEY)); // hidden by default
+
+    h.key(KeyCode::Char('d'));
+    assert_eq!(h.app.rows.len(), visible + 1);
+    h.select_key(CODEX_KEY);
+    let screen = h.screen(140, 20);
+    assert!(screen.contains("✕ deleted") && screen.contains("+deleted"), "{screen}");
+    h.key(KeyCode::Char('r'));
+    assert!(h.app.modal.is_none() && h.toasts().contains("cannot be resumed"));
+
+    h.key(KeyCode::Char('d'));
+    assert_eq!(h.app.rows.len(), visible);
+}
+
+#[test]
 fn resume_asks_for_the_directory_and_returns_the_plan() {
     let mut h = harness(all_projects());
     let bin = h.env.root.join("bin");

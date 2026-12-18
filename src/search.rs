@@ -36,6 +36,8 @@ pub struct Filters {
     pub since: Option<String>,
     pub until: Option<String>,
     pub favorites_only: bool,
+    /// Leave out sessions whose agent log was deleted (`removed_at` set).
+    pub hide_removed: bool,
 }
 
 impl Filters {
@@ -80,6 +82,9 @@ impl Filters {
         if self.favorites_only {
             clauses.push("f.session_key IS NOT NULL".into());
         }
+        if self.hide_removed {
+            clauses.push("s.removed_at IS NULL".into());
+        }
         let clause = if clauses.is_empty() { "1".to_string() } else { clauses.join(" AND ") };
         (clause, params)
     }
@@ -102,6 +107,8 @@ pub struct SessionRow {
     pub assistant_count: i64,
     pub path: String,
     pub favorite: bool,
+    /// When the agent's own logs of this session were deleted; the index keeps it.
+    pub removed_at: Option<String>,
     // Set for search results: best matching message and its snippet.
     pub hit_message_id: Option<i64>,
     pub hit_role: Option<String>,
@@ -118,7 +125,7 @@ fn plain_snippet<S: serde::Serializer>(snippet: &Option<String>, s: S) -> Result
 
 const SESSION_COLUMNS: &str = "s.key, s.agent, s.session_id, COALESCE(s.title, '(untitled)') AS title, s.cwd,
     s.worktree, s.repo, s.branch, s.created_at, s.updated_at, s.user_count, s.assistant_count, s.path,
-    f.session_key IS NOT NULL AS favorite";
+    f.session_key IS NOT NULL AS favorite, s.removed_at";
 const FROM: &str = "sessions s LEFT JOIN favorites f ON f.session_key = s.key";
 
 fn session_row(r: &Row) -> rusqlite::Result<SessionRow> {
@@ -137,6 +144,7 @@ fn session_row(r: &Row) -> rusqlite::Result<SessionRow> {
         assistant_count: r.get(11)?,
         path: r.get(12)?,
         favorite: r.get(13)?,
+        removed_at: r.get(14)?,
         hit_message_id: None,
         hit_role: None,
         snippet: None,
@@ -389,6 +397,7 @@ mod tests {
         since: None,
         until: None,
         favorites_only: false,
+        hide_removed: false,
     };
 
     fn keys(rows: &[SessionRow]) -> Vec<&str> {
@@ -481,13 +490,27 @@ mod tests {
     }
 
     #[test]
-    fn deleted_log_removes_session() {
+    fn deleted_log_marks_session_removed() {
         let e = env();
         index_all(&e.db, &e.config).unwrap();
-        std::fs::remove_file(e.logs.join("codex/sessions").join(CODEX_FILE)).unwrap();
+        let before = messages(&e.db, CODEX_KEY).unwrap().len();
+        let file = e.logs.join("codex/sessions").join(CODEX_FILE);
+        let saved = std::fs::read(&file).unwrap();
+        let removed_at = |db: &Connection| -> Option<String> {
+            db.query_row("SELECT removed_at FROM sessions WHERE key = ?", [CODEX_KEY], |r| r.get(0)).unwrap()
+        };
+
+        std::fs::remove_file(&file).unwrap();
         assert_eq!(index_all(&e.db, &e.config).unwrap().removed_sessions, 1);
-        let rows = list_sessions(&e.db, &ALL, Sort::LastActivityDesc, 200).unwrap();
-        assert!(!keys(&rows).contains(&CODEX_KEY));
+        assert!(removed_at(&e.db).is_some());
+        assert_eq!(messages(&e.db, CODEX_KEY).unwrap().len(), before); // history is kept
+        assert_eq!(index_all(&e.db, &e.config).unwrap().removed_sessions, 0); // marked once
+
+        // the log comes back: the mark is cleared, messages are not duplicated
+        std::fs::write(&file, saved).unwrap();
+        index_all(&e.db, &e.config).unwrap();
+        assert!(removed_at(&e.db).is_none());
+        assert_eq!(messages(&e.db, CODEX_KEY).unwrap().len(), before);
     }
 
     #[test]

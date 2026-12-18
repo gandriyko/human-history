@@ -61,6 +61,7 @@ The result is a JSON array (`[]` when nothing matches), one object per session:
 | `hit_role` | `user` or `assistant`: who wrote the best match |
 | `hits`, `match_ids` | How many messages match, and their ids |
 | `favorite`, `path` | Marked as a favorite (see section 4); the agent's log file or database |
+| `removed_at` | UTC time the agent's own log was deleted, else `null`; the index keeps the conversation, but the agent cannot resume it |
 
 With `-s title`, `snippet` and `hit_role` are `null` and `hits` is `0`.
 

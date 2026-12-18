@@ -78,7 +78,7 @@ pub fn index_all(conn: &Connection, config: &Config) -> rusqlite::Result<IndexSt
         apply_agent_titles(conn, agent, parsers::titles(agent, &roots))?;
         commit(conn)?;
     }
-    stats.removed_sessions = forget_missing(conn, &seen)?;
+    stats.removed_sessions = mark_missing(conn, &seen)?;
     conn.execute_batch("COMMIT")?;
     Ok(stats)
 }
@@ -227,6 +227,7 @@ fn store(conn: &Connection, agent: Agent, key: &str, path: &Path, result: &Parse
     conn.execute(
         "UPDATE sessions SET
            path = ?1,
+           removed_at = NULL,
            branch = COALESCE(?2, branch),
            agent_title = COALESCE(?3, agent_title),
            created_at = CASE WHEN created_at IS NULL OR ?4 < created_at THEN ?4 ELSE created_at END,
@@ -279,8 +280,9 @@ fn apply_agent_titles(conn: &Connection, agent: Agent, titles: BTreeMap<String, 
     Ok(())
 }
 
-/// Drop index entries whose source files disappeared (original history was deleted).
-fn forget_missing(conn: &Connection, seen: &HashSet<String>) -> rusqlite::Result<u64> {
+/// Mark sessions whose source files disappeared (original history was deleted) with `removed_at`.
+/// Their messages stay in the index. A reappearing file is re-read; stable `uid`s prevent duplicates.
+fn mark_missing(conn: &Connection, seen: &HashSet<String>) -> rusqlite::Result<u64> {
     let mut stmt = conn.prepare("SELECT path FROM files")?;
     let paths: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let gone: Vec<String> = paths.into_iter().filter(|p| !seen.contains(p) && !Path::new(p).exists()).collect();
@@ -291,16 +293,14 @@ fn forget_missing(conn: &Connection, seen: &HashSet<String>) -> rusqlite::Result
         conn.execute("DELETE FROM files WHERE path = ?", [p])?;
     }
     // Sessions of a multi-session database are tied to it by path, not by files.session_key.
-    let mut stmt = conn.prepare(
-        "SELECT key FROM sessions WHERE key NOT IN (SELECT session_key FROM files WHERE session_key IS NOT NULL)
+    let marked = conn.execute(
+        "UPDATE sessions SET removed_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
+         WHERE removed_at IS NULL
+           AND key NOT IN (SELECT session_key FROM files WHERE session_key IS NOT NULL)
            AND path NOT IN (SELECT path FROM files)",
+        [],
     )?;
-    let orphans: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    for key in &orphans {
-        conn.execute("DELETE FROM messages WHERE session_key = ?", [key])?;
-        conn.execute("DELETE FROM sessions WHERE key = ?", [key])?;
-    }
-    Ok(orphans.len() as u64)
+    Ok(marked as u64)
 }
 
 #[cfg(test)]
@@ -452,12 +452,13 @@ mod tests {
         assert_eq!(conv.last().unwrap(), &("assistant".to_string(), "Added a regression test.".to_string()));
         assert_eq!(conv.len(), 4);
 
-        // the database stays indexed across runs (its sessions are not mistaken for orphans)
+        // the database stays indexed across runs (its sessions are not mistaken for deleted ones)
         std::fs::remove_file(e.logs.join("copilot/session-state/44444444-dddd-4eee-8fff-000000000004/events.jsonl"))
             .unwrap();
         index_all(&e.db, &e.config).unwrap();
         let count = |agent: &str| -> i64 {
-            e.db.query_row("SELECT COUNT(*) FROM sessions WHERE agent = ?", [agent], |r| r.get(0)).unwrap()
+            e.db.query_row("SELECT COUNT(*) FROM sessions WHERE agent = ? AND removed_at IS NULL", [agent], |r| r.get(0))
+                .unwrap()
         };
         assert_eq!((count("opencode"), count("copilot")), (1, 0));
     }

@@ -134,7 +134,8 @@ after 10 seconds.\n\
 \n\
 Tables:\n\
 - sessions(key PRIMARY KEY, agent, session_id, path, cwd, worktree, repo, branch, agent_title, title, created_at, \
-updated_at, user_count, assistant_count). key is '<agent>:<session_id>'. agent is claude, codex, opencode, copilot, \
+updated_at, user_count, assistant_count, removed_at). key is '<agent>:<session_id>'. removed_at is set when the \
+agent's own logs of the session were deleted; the session and its messages stay in the index. agent is claude, codex, opencode, copilot, \
 pi or hermes. repo is the repository's common git dir (e.g. '/src/app/.git', shared by its worktrees), worktree its \
 top directory. Times are ISO-8601 UTC text, e.g. '2026-11-03T15:09:43.878+00:00': compare them as strings.\n\
 - messages(id INTEGER PRIMARY KEY, session_key -> sessions.key, role 'user'|'assistant', ts, text). Only prompts \
@@ -211,6 +212,7 @@ fn search_sessions(params: &Value) -> Result<Value, String> {
         since: a.since,
         until: a.until,
         favorites_only: a.favorites_only,
+        hide_removed: false,
     };
     let (conn, _) = open_indexed()?;
     let rows = search::search(&conn, &a.query, a.scope, &filters, Sort::LastActivityDesc, limit).map_err(|e| e.to_string())?;

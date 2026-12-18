@@ -30,7 +30,7 @@ pub const THEMES: [&str; 13] = [
 ];
 
 /// Action id -> comma-separated key names. Unlisted actions keep their defaults.
-pub const KEY_ACTIONS: [(&str, &str); 21] = [
+pub const KEY_ACTIONS: [(&str, &str); 22] = [
     ("focus_search", "slash"),
     ("cycle_scope", "tab"),
     ("scope_user", "ctrl+u"),
@@ -40,6 +40,7 @@ pub const KEY_ACTIONS: [(&str, &str); 21] = [
     ("choose_project", "o"),
     ("cycle_agent", "a"),
     ("cycle_sort", "s"),
+    ("toggle_deleted", "d"),
     ("choose_theme", "t"),
     ("resume", "r"),
     ("favorite", "f"),

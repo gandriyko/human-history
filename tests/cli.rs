@@ -300,6 +300,10 @@ fn mcp_server_speaks_json_rpc_over_stdio() {
     use std::process::Stdio;
 
     let env = Env::new();
+    // A session whose log the agent deleted after it was indexed: the index keeps it, marked.
+    env.session("9999", env.dir.path(), "2026-10-05T10:00:00Z", "Approval of the deleted log");
+    env.ok(&["index"]);
+    std::fs::remove_dir_all(env.path("claude").join("9999")).unwrap();
     let call = |id: u64, name: &str, arguments: Value| {
         serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
             .to_string()
@@ -331,6 +335,7 @@ fn mcp_server_speaks_json_rpc_over_stdio() {
         call(21, "query", serde_json::json!({"sql": "/* hi */ ATTACH ':memory:' AS x"})),
         call(22, "query", serde_json::json!({"sql": "-- count\nSELECT count(*) AS n, hex(zeroblob(1500)) AS long FROM favorites;"})),
         call(23, "query", serde_json::json!({"sql": "SELECT 1", "limit": 501})),
+        call(24, "read_session", serde_json::json!({"session_id": "9999"})),
     ];
     let mut child = env.command(&["mcp"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
@@ -352,7 +357,12 @@ fn mcp_server_speaks_json_rpc_over_stdio() {
     assert_eq!(by_id(3)["result"], serde_json::json!({}));
 
     let sessions = &by_id(4)["result"]["structuredContent"]["sessions"];
-    assert_eq!(sessions.as_array().unwrap().len(), 2);
+    let removed: Vec<_> = sessions.as_array().unwrap().iter().map(|s| (s["session_id"].as_str().unwrap(), s["removed_at"].is_string())).collect();
+    assert_eq!(removed.len(), 3, "{sessions}");
+    assert!(removed.iter().all(|&(id, gone)| gone == (id == "9999")), "{removed:?}");
+    let deleted = &by_id(24)["result"]["structuredContent"];
+    assert!(deleted["session"]["removed_at"].is_string(), "{deleted}");
+    assert_eq!(deleted["messages"][0]["text"], "Approval of the deleted log");
     let text: Value = serde_json::from_str(by_id(4)["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(&text["sessions"], sessions);
     assert!(!sessions.to_string().contains("\\u0002"));

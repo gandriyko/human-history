@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-const MIGRATIONS: [&str; 1] = [
+const MIGRATIONS: [&str; 2] = [
     // v1
     r#"
     CREATE TABLE files (
@@ -71,6 +71,8 @@ const MIGRATIONS: [&str; 1] = [
     CREATE TABLE favorites (session_key TEXT PRIMARY KEY);
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
     "#,
+    // v2: sessions whose logs were deleted are kept and marked, not dropped.
+    "ALTER TABLE sessions ADD COLUMN removed_at TEXT;",
 ];
 
 pub fn connect(path: &Path) -> rusqlite::Result<Connection> {

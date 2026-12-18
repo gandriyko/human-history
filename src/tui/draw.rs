@@ -162,6 +162,7 @@ fn draw_home(frame: &mut Frame, app: &mut App) {
     let count = Line::from(vec![
         Span::styled(format!(" {} ", sort_label(app.sort)), fg(theme.muted)),
         Span::styled(app.rows.len().to_string(), fg(theme.muted).add_modifier(Modifier::BOLD)),
+        Span::styled(if app.show_deleted { " +deleted" } else { "" }, fg(theme.muted)),
     ]);
     put(buf, x, 3, &count, w);
     let mut cx = x + (count.width() as u16).max(12) + 2;
@@ -229,7 +230,11 @@ fn draw_home(frame: &mut Frame, app: &mut App) {
         if r.favorite {
             spans.push(Span::styled("★ ", fg(Color::Yellow).add_modifier(Modifier::BOLD)));
         }
-        spans.push(Span::styled(r.title.clone(), if r.title == "(untitled)" { dim } else { Style::default() }));
+        if r.removed_at.is_some() {
+            spans.push(Span::styled("✕ deleted ", fg(theme.error)));
+        }
+        let title_style = if r.title == "(untitled)" || r.removed_at.is_some() { dim } else { Style::default() };
+        spans.push(Span::styled(r.title.clone(), title_style));
         if r.hits > 0 {
             spans.push(Span::styled(format!("  ({})", r.hits), dim));
         }
@@ -266,6 +271,9 @@ fn draw_reading(frame: &mut Frame, app: &mut App) {
     // title line
     if let Some(row) = &conv.session {
         let mut text = format!("{}  ·  {}  ·  {} prompts", row.title, Agent::label(&row.agent), row.user_count);
+        if row.removed_at.is_some() {
+            text += "  ·  log deleted";
+        }
         if conv.pattern.is_some() {
             let (current, total) = conv.position();
             text += &if total > 0 { format!("  ·  [{current}/{total}]") } else { "  ·  no matches".into() };
@@ -362,6 +370,7 @@ fn draw_footer(frame: &mut Frame, app: &App) {
             ("cycle_scope", "Scope"),
             ("cycle_project_filter", "Worktree/repo/all"),
             ("choose_project", "Project"),
+            ("toggle_deleted", if app.show_deleted { "Hide deleted" } else { "Show deleted" }),
             ("resume", "Resume"),
             ("favorite", "Fav"),
             ("info", "Info"),
@@ -474,6 +483,7 @@ fn help_rows(app: &App) -> Vec<(String, String, bool)> {
         row(k("choose_project"), "Choose the project (dropdown)"),
         row(k("cycle_agent"), "All agents → Claude → Codex → OpenCode → Copilot → Pi → Hermes"),
         row(k("cycle_sort"), "Sort: last activity / created / title"),
+        row(k("toggle_deleted"), "Show / hide sessions whose agent log was deleted (✕)"),
         row(k("choose_theme"), "Theme (previewed while moving; remembered)"),
         row(format!("{} / {}", k("next_match"), k("prev_match")), "Next / previous matching message"),
         row("agent: branch: since: until: cwd:".into(), "Filters inside the search box"),
@@ -522,7 +532,9 @@ fn draw_modal(frame: &mut Frame, app: &mut App) {
                 ("Your messages", s.user_count.to_string()),
                 ("Agent messages", s.assistant_count.to_string()),
                 ("Log file", s.path.clone()),
-            ];
+            ]
+            .into_iter()
+            .chain(s.removed_at.as_deref().map(|t| ("Log deleted", local_time(Some(t), fmt))));
             let inner_w = 76.min(frame.area().width.saturating_sub(10)) as usize;
             let mut lines = vec![];
             for (label, value) in rows {

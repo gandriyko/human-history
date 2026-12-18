@@ -69,7 +69,8 @@ SQLite, opened read-only):
 - A half-written last line waits for the next run.
 - A truncated or rewritten file triggers a clean re-parse of its session.
 - Malformed lines are counted and skipped.
-- Sessions whose log files were deleted are removed from the index.
+- Sessions whose log files were deleted stay in the index with all their messages: `removed_at`
+  records when the logs disappeared. If the logs come back, the mark is cleared.
 - The index uses WAL mode, batched commits, FTS5 (`unicode61`, diacritics folded) and
   `user_version` migrations.
 - The original logs are only ever opened read-only.
